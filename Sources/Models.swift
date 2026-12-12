@@ -24,6 +24,13 @@ struct Coord: Codable, Hashable {
     }
 }
 
+struct Place: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var sub: String
+    var coord: Coord
+}
+
 struct SavedRoute: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
