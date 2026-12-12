@@ -8,16 +8,21 @@ struct JoystickPanel: View {
     @State private var knob = CGSize.zero
     private let radius: CGFloat = 60
 
-    var body: some View {
-        VStack(spacing: 10) {
-            Picker("Pace", selection: $engine.pace) {
-                ForEach(Pace.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
+    private let speeds: [SpeedChoice] = [
+        SpeedChoice(id: "Walk", icon: "figure.walk", kmh: 5),
+        SpeedChoice(id: "Run", icon: "figure.run", kmh: 11),
+        SpeedChoice(id: "Bike", icon: "bicycle", kmh: 16),
+        SpeedChoice(id: "Drive", icon: "car.fill", kmh: 45),
+    ]
 
+    var body: some View {
+        VStack(spacing: 12) {
+            SpeedSeg(choices: speeds, value: $engine.joyKmh)
             ZStack {
-                Circle().fill(.white.opacity(0.08)).frame(width: radius * 2, height: radius * 2)
-                Circle().fill(.white).frame(width: 52, height: 52).offset(knob)
+                Circle().fill(Color.white.opacity(0.06)).frame(width: radius * 2, height: radius * 2)
+                    .overlay(Circle().stroke(Theme.stroke2, lineWidth: 1))
+                Circle().fill(Theme.grad).frame(width: 52, height: 52).offset(knob)
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 8, y: 4)
                     .gesture(
                         DragGesture()
                             .onChanged { g in
@@ -36,43 +41,8 @@ struct JoystickPanel: View {
             .frame(height: radius * 2 + 8)
         }
         .padding(14)
-        .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 28))
-    }
-}
-
-// MARK: - Search
-struct SearchSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let onPick: (String, Coord) -> Void
-    @State private var text = ""
-    @State private var results: [MKMapItem] = []
-
-    var body: some View {
-        NavigationStack {
-            List(results, id: \.self) { item in
-                Button {
-                    onPick(item.name ?? "Place", Coord(item.placemark.coordinate))
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(item.name ?? "Place")
-                        Text(item.placemark.title ?? "").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Where to?")
-            .onSubmit(of: .search) { run() }
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private func run() {
-        let req = MKLocalSearch.Request()
-        req.naturalLanguageQuery = text
-        MKLocalSearch(request: req).start { response, _ in
-            results = response?.mapItems ?? []
-        }
+        .background(Theme.glass.opacity(0.92), in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Theme.stroke, lineWidth: 1))
     }
 }
 
@@ -83,79 +53,84 @@ struct SetupSheet: View {
     @State private var picking = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("1. LocalDevVPN") {
-                    Text("Install LocalDevVPN from the App Store and tap Connect. Keep it connected while you set a location.")
-                }
-                Section("2. Developer Mode") {
-                    Text("Settings › Privacy & Security › Developer Mode (very bottom). Turn it on and restart.")
-                }
-                Section("3. Pairing file") {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Image(systemName: engine.hasPairingFile ? "checkmark.circle.fill" : "xmark.circle")
-                            .foregroundStyle(engine.hasPairingFile ? .green : .secondary)
-                        Text(engine.hasPairingFile ? "Pairing file imported" : "No pairing file yet")
+                        Text("Setup").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white)
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .background(Theme.grad, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Button("Import pairing file…") { picking = true }
-                    Text("Use the same pairing file your sideloading tool made (a .plist or .mobiledevicepairing file).")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("Note") {
-                    Text("Gloc only changes the location your own iPhone reports, using Apple's developer location simulation. Don't use it to deceive people or break an app's rules.")
-                        .font(.footnote)
-                }
-            }
-            .navigationTitle("Setup")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
-                if case .success(let url) = result { engine.importPairingFile(from: url) }
-            }
-        }
-    }
-}
+                    .padding(.top, 8)
 
-// MARK: - Routes
-struct RoutesSheet: View {
-    @EnvironmentObject var engine: LocationEngine
-    @Environment(\.dismiss) private var dismiss
-    @State private var loop = false
-    let onDraw: () -> Void
+                    step(1, "LocalDevVPN",
+                         "Install LocalDevVPN from the App Store and tap Connect. Keep it connected while you set a location.")
+                    step(2, "Developer Mode",
+                         "Settings › Privacy & Security › Developer Mode (very bottom). Turn it on and restart.")
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button { onDraw() } label: { Label("Draw a new route", systemImage: "pencil.and.scribble") }
-                    Picker("Pace", selection: $engine.pace) {
-                        ForEach(Pace.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    Toggle("Loop", isOn: $loop)
-                }
-                Section("Saved routes") {
-                    if engine.routes.isEmpty { Text("None yet").foregroundStyle(.secondary) }
-                    ForEach(engine.routes) { r in
-                        Button {
-                            Task { await engine.play(route: r, loop: loop) }
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(r.name)
-                                Spacer()
-                                Text("\(r.points.count) pts").foregroundStyle(.secondary)
-                                Image(systemName: "play.fill")
+                    card {
+                        HStack(spacing: 10) {
+                            badge(3)
+                            Text("Pairing file").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            Spacer()
+                            HStack(spacing: 6) {
+                                Circle().fill(engine.hasPairingFile ? Theme.ok : Theme.dim).frame(width: 7, height: 7)
+                                Text(engine.hasPairingFile ? "Imported" : "Not yet")
+                                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
                             }
                         }
+                        Text("Use the pairing file your sideloading tool made (a .plist or .mobiledevicepairing file).")
+                            .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        Button { picking = true } label: {
+                            Text(engine.hasPairingFile ? "Replace pairing file…" : "Import pairing file…")
+                                .font(.system(size: 14, weight: .bold)).foregroundStyle(Color.white)
+                                .frame(maxWidth: .infinity).frame(height: 46)
+                                .background(Theme.grad, in: RoundedRectangle(cornerRadius: 13))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .onDelete { engine.deleteRoutes(at: $0) }
+
+                    Text("This only changes the location your own iPhone reports, using Apple's developer location simulation. Don't use it to deceive people or break an app's rules.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
+                        .padding(.top, 4)
                 }
-                if engine.playingRoute {
-                    Section { Button("Stop route", role: .destructive) { engine.stopRoute() } }
-                }
+                .padding(16)
             }
-            .navigationTitle("Routes")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .preferredColorScheme(.dark)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item]) { result in
+            if case .success(let url) = result { engine.importPairingFile(from: url) }
+        }
+    }
+
+    private func badge(_ n: Int) -> some View {
+        Text("\(n)").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.white)
+            .frame(width: 24, height: 24)
+            .background(Theme.grad, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func step(_ n: Int, _ title: String, _ body: String) -> some View {
+        card {
+            HStack(spacing: 10) {
+                badge(n)
+                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            Text(body).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) { content() }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke, lineWidth: 1))
     }
 }
 
@@ -168,40 +143,82 @@ struct ScheduleSheet: View {
     @State private var date = Date().addingTimeInterval(600)
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("New") {
-                    if let pin {
-                        Text(pinName.isEmpty ? pin.label : pinName)
-                        DatePicker("When", selection: $date, in: Date()...)
-                        Button("Add") {
-                            engine.addSchedule(ScheduledMove(date: date,
-                                                             name: pinName.isEmpty ? pin.label : pinName,
-                                                             target: pin))
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Schedule").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Text("Done").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.white)
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .background(Theme.grad, in: Capsule())
                         }
-                    } else {
-                        Text("Drop a pin on the map first, then open Schedule.")
-                            .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
                     }
-                }
-                Section("Upcoming") {
-                    if engine.schedule.isEmpty { Text("Nothing scheduled").foregroundStyle(.secondary) }
-                    ForEach(engine.schedule) { s in
-                        VStack(alignment: .leading) {
-                            Text(s.name)
-                            Text(s.date.formatted(date: .abbreviated, time: .shortened))
-                                .font(.caption).foregroundStyle(.secondary)
+                    .padding(.top, 8)
+
+                    card {
+                        SectionLabel("New move")
+                        if let pin = pin {
+                            Text(pinName.isEmpty ? pin.label : pinName)
+                                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            DatePicker("When", selection: $date, in: Date()...)
+                                .foregroundStyle(Theme.text)
+                            Button {
+                                engine.addSchedule(ScheduledMove(date: date,
+                                                                 name: pinName.isEmpty ? pin.label : pinName,
+                                                                 target: pin))
+                            } label: {
+                                Text("Add to schedule")
+                                    .font(.system(size: 14, weight: .bold)).foregroundStyle(Color.white)
+                                    .frame(maxWidth: .infinity).frame(height: 46)
+                                    .background(Theme.grad, in: RoundedRectangle(cornerRadius: 13))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("Pick a place on the Teleport tab first, then open Schedule.")
+                                .font(.system(size: 13)).foregroundStyle(Theme.muted)
                         }
                     }
-                    .onDelete { engine.deleteSchedule(at: $0) }
+
+                    card {
+                        SectionLabel("Upcoming")
+                        if engine.schedule.isEmpty {
+                            Text("Nothing scheduled").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                        }
+                        ForEach(engine.schedule) { s in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.name).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                                    Text(s.date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                IconButton(system: "trash") {
+                                    if let i = engine.schedule.firstIndex(where: { $0.id == s.id }) {
+                                        engine.deleteSchedule(at: IndexSet(integer: i))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Scheduled moves only run while the app is open or running in the background with LocalDevVPN connected.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.dim)
                 }
-                Section {
-                    Text("Scheduled moves only run while Gloc is open or running in the background with LocalDevVPN connected.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                .padding(16)
             }
-            .navigationTitle("Schedule")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .preferredColorScheme(.dark)
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) { content() }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.fill, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.stroke, lineWidth: 1))
     }
 }
