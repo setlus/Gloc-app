@@ -17,7 +17,7 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
-        CFBundleDisplayName: Gloc
+        CFBundleDisplayName: LocationSim
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
