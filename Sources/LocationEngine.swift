@@ -14,6 +14,14 @@ final class LocationEngine: ObservableObject {
     @Published var errorText: String?
     @Published var hasPairingFile = false
     @Published var pace: Pace = .walk
+    @Published var speedKmh: Double = 45
+    @Published var joyKmh: Double = 5
+    @Published var liveName: String?
+    @Published var restoreMinutes = 0 { didSet { UserDefaults.standard.set(restoreMinutes, forKey: "restoreMinutes") } }
+    @Published var saved: [Place] = []
+    @Published var recent: [Place] = []
+    @Published private(set) var routeDistance = 0.0
+    @Published private(set) var routeLength = 0.0
     @Published var playingRoute = false
     @Published var routes: [SavedRoute] = []
     @Published var schedule: [ScheduledMove] = []
@@ -31,8 +39,7 @@ final class LocationEngine: ObservableObject {
     // Route playback
     private var routePath: [Coord] = []
     private var routeLoop = false
-    private var routeDistance = 0.0
-    private var routeLength = 0.0
+    private var restoring = false
 
     static var pairingURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -45,6 +52,11 @@ final class LocationEngine: ObservableObject {
            let r = try? JSONDecoder().decode([SavedRoute].self, from: d) { routes = r }
         if let d = UserDefaults.standard.data(forKey: "schedule"),
            let s = try? JSONDecoder().decode([ScheduledMove].self, from: d) { schedule = s }
+        if let d = UserDefaults.standard.data(forKey: "saved"),
+           let s = try? JSONDecoder().decode([Place].self, from: d) { saved = s }
+        if let d = UserDefaults.standard.data(forKey: "recent"),
+           let s = try? JSONDecoder().decode([Place].self, from: d) { recent = s }
+        restoreMinutes = UserDefaults.standard.integer(forKey: "restoreMinutes")
         startTicker()
         if !schedule.isEmpty { keepAlive.start() }
     }
@@ -90,7 +102,7 @@ final class LocationEngine: ObservableObject {
 
     // MARK: Actions
     /// Jump to a coordinate and keep it simulated.
-    func move(to target: Coord) async {
+    func move(to target: Coord, name: String? = nil) async {
         guard await connectIfNeeded() else { return }
         let lat = target.lat, lon = target.lon
         let rc: Int32 = await Task.detached { gloc_set(lat, lon) }.value
@@ -102,6 +114,7 @@ final class LocationEngine: ObservableObject {
         }
         errorText = nil
         coordinate = target
+        liveName = name
         if phase != .live {
             startedAt = Date()
             elapsed = 0
@@ -123,6 +136,8 @@ final class LocationEngine: ObservableObject {
         status = "Location stopped"
         startedAt = nil
         coordinate = nil
+        liveName = nil
+        restoring = false
         if schedule.isEmpty { keepAlive.stop() }
     }
 
@@ -158,7 +173,7 @@ final class LocationEngine: ObservableObject {
 
     func play(route: SavedRoute, loop: Bool) async {
         guard route.points.count > 1 else { return }
-        await move(to: route.points[0])
+        await move(to: route.points[0], name: route.name)
         guard phase == .live else { return }
         routePath = route.points
         routeLoop = loop
@@ -202,6 +217,33 @@ final class LocationEngine: ObservableObject {
     private func persist() {
         if let d = try? JSONEncoder().encode(routes) { UserDefaults.standard.set(d, forKey: "routes") }
         if let d = try? JSONEncoder().encode(schedule) { UserDefaults.standard.set(d, forKey: "schedule") }
+        if let d = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(d, forKey: "saved") }
+        if let d = try? JSONEncoder().encode(recent) { UserDefaults.standard.set(d, forKey: "recent") }
+    }
+
+    // MARK: Saved and recent places
+    func isSaved(_ p: Place) -> Bool { saved.contains { $0.coord == p.coord } }
+
+    func toggleSaved(_ p: Place) {
+        if let i = saved.firstIndex(where: { $0.coord == p.coord }) { saved.remove(at: i) } else { saved.insert(p, at: 0) }
+        persist()
+    }
+
+    func removeSaved(_ p: Place) {
+        saved.removeAll { $0.id == p.id }
+        persist()
+    }
+
+    func removeRecent(_ p: Place) {
+        recent.removeAll { $0.id == p.id }
+        persist()
+    }
+
+    func addRecent(_ p: Place) {
+        recent.removeAll { $0.coord == p.coord }
+        recent.insert(p, at: 0)
+        if recent.count > 8 { recent = Array(recent.prefix(8)) }
+        persist()
     }
 
     // MARK: Ticker (0.5 s)
@@ -214,6 +256,13 @@ final class LocationEngine: ObservableObject {
     private func tick() {
         if let s = startedAt, phase == .live { elapsed = Date().timeIntervalSince(s) }
 
+        // Auto-restore the real location
+        if restoreMinutes > 0, phase == .live, !restoring, elapsed >= Double(restoreMinutes) * 60 {
+            restoring = true
+            Task { await stop() }
+            return
+        }
+
         // Due scheduled moves
         if let first = schedule.first, first.date <= Date() {
             schedule.removeFirst()
@@ -225,9 +274,12 @@ final class LocationEngine: ObservableObject {
         let dt = 0.5
 
         if playingRoute {
-            routeDistance += pace.speed * dt
+            routeDistance += (speedKmh / 3.6) * dt
             if routeDistance >= routeLength {
-                if routeLoop { routeDistance = 0 } else {
+                if routeLoop {
+                    routePath.reverse()
+                    routeDistance = 0
+                } else {
                     push(routePath.last ?? here)
                     stopRoute()
                     return
@@ -239,7 +291,7 @@ final class LocationEngine: ObservableObject {
 
         let v = joystick
         if v.dx != 0 || v.dy != 0 {
-            let step = pace.speed * dt
+            let step = (joyKmh / 3.6) * dt
             here = Geo.offset(here, east: Double(v.dx) * step, north: Double(v.dy) * step)
             push(here)
         }
