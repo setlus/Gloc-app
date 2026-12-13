@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use idevice::{
     core_device_proxy::CoreDeviceProxy,
     dvt::{location_simulation::LocationSimulationClient, remote_server::RemoteServerClient},
+    heartbeat::HeartbeatClient,
     pairing_file::PairingFile,
     provider::TcpProvider,
     rsd::RsdHandshake,
@@ -52,10 +53,30 @@ async fn connect_and_serve(
         label: "gloc".to_string(),
     };
 
+    // The phone drops network connections unless a heartbeat is kept alive (StikDebug does the same).
+    let mut hb_note = String::new();
+    match HeartbeatClient::connect(&provider).await {
+        Ok(mut hb) => {
+            tokio::spawn(async move {
+                let mut interval: u64 = 15;
+                loop {
+                    match hb.get_marco(interval).await {
+                        Ok(i) => interval = i + 5,
+                        Err(_) => break,
+                    }
+                    if hb.send_polo().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Err(e) => hb_note = format!(" (heartbeat step also failed: {e:?})"),
+    }
+
     let setup = async {
         let proxy = CoreDeviceProxy::connect(&provider)
             .await
-            .map_err(|e| format!("CoreDeviceProxy: {e:?}"))?;
+            .map_err(|e| format!("CoreDeviceProxy: {e:?}{hb_note}"))?;
         let rsd_port = proxy.tunnel_info().server_rsd_port;
         let adapter = proxy
             .create_software_tunnel()
