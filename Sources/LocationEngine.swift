@@ -86,7 +86,7 @@ final class LocationEngine: ObservableObject {
         status = "Connecting…"
         let ip = tunnelIP
         if let why = await LocalNetwork.probe(host: ip) {
-            errorText = "Vanta cannot reach the phone's tunnel (\(why)). Allow Local Network for Vanta in Settings > Privacy & Security > Local Network, make sure LocalDevVPN is connected, then try again."
+            errorText = "TUNNEL TEST FAILED: \(why). (Vanta tried to talk to the phone at \(ip) before connecting. Check that LocalDevVPN is connected and that Local Network is allowed for Vanta.)"
             phase = .stopped
             status = "Location stopped"
             return false
@@ -98,7 +98,7 @@ final class LocationEngine: ObservableObject {
             }
         }.value
         if rc != 0 {
-            errorText = "Could not connect (\(rc)): \(String(cString: gloc_last_error())). Is LocalDevVPN connected and Developer Mode on?"
+            errorText = "Could not connect (\(rc)): \(String(cString: gloc_last_error())). (Vanta's tunnel test passed, so the phone answered on \(ip); the failure is after that step.)"
             phase = .stopped
             status = "Location stopped"
             return false
