@@ -292,3 +292,67 @@ struct FlowLayout: Layout {
         }
     }
 }
+
+// MARK: - Draggable bottom sheet
+
+enum Detent { case low, mid, full }
+
+struct SheetMetrics {
+    let height: CGFloat
+    let bottom: CGFloat
+    var headerH: CGFloat { 66 }
+    var footerH: CGFloat { 76 + bottom }
+    var hFull: CGFloat { height - 8 }
+    func visible(_ d: Detent) -> CGFloat {
+        switch d {
+        case .low: return headerH + footerH
+        case .mid: return min(hFull, max(headerH + footerH + 190, height * 0.5))
+        case .full: return hFull
+        }
+    }
+}
+
+/// Owns its drag offset, so dragging never re-renders the map or the panel contents.
+struct DraggableSheet<Handle: View, Inner: View>: View {
+    @Binding var detent: Detent
+    let m: SheetMetrics
+    let onDragStart: () -> Void
+    let handle: Handle
+    let content: Inner
+    @State private var dragY: CGFloat = 0
+
+    var body: some View {
+        let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - dragY))
+        VStack(spacing: 0) {
+            handle
+                .contentShape(Rectangle())
+                .gesture(drag)
+            content
+        }
+        .background {
+            ZStack {
+                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(Theme.glass.opacity(0.96))
+                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).stroke(Theme.stroke, lineWidth: 1)
+            }
+        }
+        .frame(height: m.hFull)
+        .offset(y: m.hFull - shown)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { v in
+                onDragStart()
+                dragY = v.translation.height
+            }
+            .onEnded { v in
+                let current = m.visible(detent) - v.predictedEndTranslation.height * 1.2
+                let options: [Detent] = [.low, .mid, .full]
+                let target = options.min(by: { abs(m.visible($0) - current) < abs(m.visible($1) - current) }) ?? detent
+                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) {
+                    detent = target
+                    dragY = 0
+                }
+            }
+    }
+}
