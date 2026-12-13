@@ -48,7 +48,7 @@ enum LocalNetwork {
     /// Opens a real connection to the phone's own tunnel address. This is what makes iOS show the permission
     /// prompt when it has not been answered yet, and it tells us whether the connection works at all.
     /// Returns nil when reachable, otherwise a plain-language reason.
-    static func probe(host: String, port: UInt16 = 62078) async -> String? {
+    static func probe(host: String, port: UInt16 = 62078, timeout: Double = 25) async -> String? {
         await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
             let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
             let lock = NSLock()
@@ -83,7 +83,7 @@ enum LocalNetwork {
                 }
             }
             conn.start(queue: .global())
-            DispatchQueue.global().asyncAfter(deadline: .now() + 25) { finish("timed out") }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { finish("timed out") }
         }
     }
 }
