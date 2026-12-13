@@ -52,7 +52,21 @@ enum LocalNetwork {
             }
             conn.stateUpdateHandler = { st in
                 switch st {
-                case .ready: finish(nil)
+                case .ready:
+                    // Ask lockdownd a real question (QueryType) to see whether the phone answers.
+                    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>vanta</string><key>Request</key><string>QueryType</string></dict></plist>"
+                    let body = Data(xml.utf8)
+                    var len = UInt32(body.count).bigEndian
+                    var packet = Data(bytes: &len, count: 4)
+                    packet.append(body)
+                    conn.send(content: packet, completion: .contentProcessed { err in
+                        if let err { finish("sending to the phone failed: \(err)") }
+                    })
+                    conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, err in
+                        if let err { finish("reading the phone's reply failed: \(err)") }
+                        else if let data, !data.isEmpty { finish(nil) }
+                        else { finish("the phone closed the connection without replying") }
+                    }
                 case .failed(let e): finish("\(e)")
                 case .waiting(let e): finish("waiting: \(e)")
                 default: break
