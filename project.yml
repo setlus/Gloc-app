@@ -19,6 +19,8 @@ targets:
       properties:
         CFBundleDisplayName: LocationSim
         UILaunchScreen: {}
+        NSBonjourServices:
+          - _gloc._tcp
         UIBackgroundModes:
           - audio
         NSLocalNetworkUsageDescription: Gloc talks to this iPhone through the on-device tunnel to set your location.
