@@ -60,17 +60,8 @@ async fn connect_and_serve(
     let setup = async {
         let mut pairing = pairing;
 
-        let rsd_stream = tcp_connect(addr, "step 1 (RSD)").await?;
-        let rsd = RsdHandshake::new(rsd_stream)
-            .await
-            .map_err(|e| format!("step 1 (RSD handshake): {e:?}"))?;
-        let ts_port = rsd
-            .services
-            .get("com.apple.internal.dt.coredevice.untrusted.tunnelservice")
-            .ok_or_else(|| "step 2: the phone did not offer its tunnel service".to_string())?
-            .port;
-
-        let ts_stream = tcp_connect(SocketAddr::new(addr.ip(), ts_port), "step 2 (tunnel service)").await?;
+        // Port 49152 on the loopback address IS the remote-pairing (tunnel) service.
+        let ts_stream = tcp_connect(addr, "step 1 (pairing service)").await?;
         let mut conn = RemoteXpcClient::new(ts_stream)
             .await
             .map_err(|e| format!("step 2 (XPC): {e:?}"))?;
