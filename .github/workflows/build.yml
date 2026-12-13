@@ -18,6 +18,56 @@ jobs:
         working-directory: core
         run: cargo build --release --target aarch64-apple-ios
 
+      - name: Generate Vanta app icon
+        run: |
+          mkdir -p Sources/Assets.xcassets/AppIcon.appiconset tools
+          cat > tools/make_icon.swift <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          import ImageIO
+          let size = 1024
+          let cs = CGColorSpaceCreateDeviceRGB()
+          func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
+              return CGColor(colorSpace: cs, components: [r / 255, g / 255, b / 255, a])!
+          }
+          guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: cs, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { exit(1) }
+          ctx.translateBy(x: 0, y: CGFloat(size))
+          ctx.scaleBy(x: 1, y: -1)
+          ctx.setFillColor(rgb(7, 8, 12))
+          ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+          let glow = CGGradient(colorsSpace: cs, colors: [rgb(124, 92, 255, 0.38), rgb(124, 92, 255, 0)] as CFArray, locations: [0, 1])!
+          ctx.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 560), startRadius: 0,
+                                 endCenter: CGPoint(x: 512, y: 560), endRadius: 560, options: [])
+          let grad = CGGradient(colorsSpace: cs, colors: [rgb(124, 92, 255), rgb(79, 123, 255), rgb(34, 211, 238)] as CFArray,
+                                locations: [0, 0.5, 1])!
+          ctx.saveGState()
+          let p = CGMutablePath()
+          p.move(to: CGPoint(x: 262, y: 318))
+          p.addLine(to: CGPoint(x: 512, y: 786))
+          p.addLine(to: CGPoint(x: 762, y: 318))
+          ctx.addPath(p)
+          ctx.setLineWidth(128)
+          ctx.setLineCap(.round)
+          ctx.setLineJoin(.round)
+          ctx.replacePathWithStrokedPath()
+          ctx.clip()
+          ctx.drawLinearGradient(grad, start: CGPoint(x: 262, y: 318), end: CGPoint(x: 762, y: 786),
+                                 options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+          ctx.restoreGState()
+          ctx.setFillColor(rgb(242, 244, 248))
+          ctx.fillEllipse(in: CGRect(x: 450, y: 310, width: 124, height: 124))
+          let img = ctx.makeImage()!
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+          CGImageDestinationAddImage(dest, img, nil)
+          if !CGImageDestinationFinalize(dest) { exit(2) }
+          SWIFT
+          swift tools/make_icon.swift Sources/Assets.xcassets/AppIcon.appiconset/icon.png || echo "icon generation failed"
+          echo '{ "info" : { "author" : "xcode", "version" : 1 } }' > Sources/Assets.xcassets/Contents.json
+          echo '{ "images" : [ { "filename" : "icon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" } ], "info" : { "author" : "xcode", "version" : 1 } }' > Sources/Assets.xcassets/AppIcon.appiconset/Contents.json
+          ls -la Sources/Assets.xcassets/AppIcon.appiconset
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
