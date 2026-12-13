@@ -43,7 +43,7 @@ final class LocationEngine: ObservableObject {
 
     static var pairingURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("pairing.plist")
+            .appendingPathComponent("rppairing.dat")
     }
 
     init() {
@@ -84,30 +84,7 @@ final class LocationEngine: ObservableObject {
         }
         phase = .connecting
         status = "Connecting…"
-        // Try the usual tunnel addresses and use whichever one the phone actually answers on.
-        var chosen = tunnelIP
-        var tried: [String] = []
-        var found = false
-        for cand in [tunnelIP, "10.7.1.1", "10.7.0.0", "127.0.0.1"] {
-            if tried.contains(where: { $0.hasPrefix(cand + " ") }) { continue }
-            let r = await LocalNetwork.probe(host: cand, timeout: cand == tunnelIP ? 12 : 5)
-            if r == nil { chosen = cand; found = true; break }
-            tried.append("\(cand) \(r ?? "")")
-        }
-        let ip = chosen
-        if !found {
-            let why = tried.joined(separator: " | ")
-            if !LocalNetwork.vpnLooksActive() {
-                errorText = "The phone reset the connection to the tunnel (\(why)). Vanta also cannot see a VPN network interface; if LocalDevVPN says Connected, ignore that part."
-                phase = .stopped
-                status = "Location stopped"
-                return false
-            }
-            errorText = "TUNNEL TEST FAILED: \(why). (Vanta tried to talk to the phone at \(ip) before connecting. Check that LocalDevVPN is connected and that Local Network is allowed for Vanta.)"
-            phase = .stopped
-            status = "Location stopped"
-            return false
-        }
+        let ip = tunnelIP
         let rc: Int32 = await Task.detached {
             data.withUnsafeBytes { raw -> Int32 in
                 let p = raw.bindMemory(to: UInt8.self).baseAddress
@@ -115,7 +92,7 @@ final class LocationEngine: ObservableObject {
             }
         }.value
         if rc != 0 {
-            errorText = "Could not connect (\(rc)): \(String(cString: gloc_last_error())). (Vanta's tunnel test passed, so the phone answered on \(ip); the failure is after that step.)"
+            errorText = "Could not connect (\(rc)): \(String(cString: gloc_last_error()))"
             phase = .stopped
             status = "Location stopped"
             return false
