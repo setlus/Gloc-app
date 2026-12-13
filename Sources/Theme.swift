@@ -325,7 +325,10 @@ struct SheetOffset: ViewModifier {
     let detent: Detent
 
     func body(content: Content) -> some View {
-        let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - drag.dy))
+        // Rubber-band past the lowest position (like Apple Maps); hard stop at fully open.
+        let raw = m.visible(detent) - drag.dy
+        let lo = m.visible(.low) - 14
+        let shown = raw < lo ? lo - (lo - raw) * 0.25 : min(m.hFull, raw)
         content.offset(y: m.hFull - shown)
     }
 }
@@ -363,10 +366,12 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
                 model.dy = v.translation.height
             }
             .onEnded { v in
-                let current = m.visible(detent) - v.predictedEndTranslation.height * 1.2
+                // Project where the finger's momentum would carry the sheet, then snap to the nearest stop.
+                let projected = m.visible(detent) - (v.translation.height + v.velocity.height * 0.22)
                 let options: [Detent] = [.low, .mid, .full]
-                let target = options.min(by: { abs(m.visible($0) - current) < abs(m.visible($1) - current) }) ?? detent
-                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) {
+                let target = options.min(by: { abs(m.visible($0) - projected) < abs(m.visible($1) - projected) }) ?? detent
+                if target != detent { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                     detent = target
                     model.dy = 0
                 }
