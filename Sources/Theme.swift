@@ -313,16 +313,32 @@ struct SheetMetrics {
 }
 
 /// Owns its drag offset, so dragging never re-renders the map or the panel contents.
+/// Holds the live finger offset. Only SheetOffset observes it, so dragging moves the sheet without
+/// re-evaluating the sheet's content (map, lists, text fields) on every touch event.
+final class SheetDrag: ObservableObject {
+    @Published var dy: CGFloat = 0
+}
+
+struct SheetOffset: ViewModifier {
+    @ObservedObject var drag: SheetDrag
+    let m: SheetMetrics
+    let detent: Detent
+
+    func body(content: Content) -> some View {
+        let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - drag.dy))
+        content.offset(y: m.hFull - shown)
+    }
+}
+
 struct DraggableSheet<Handle: View, Inner: View>: View {
     @Binding var detent: Detent
     let m: SheetMetrics
     let onDragStart: () -> Void
     let handle: Handle
     let content: Inner
-    @State private var dragY: CGFloat = 0
+    @State private var model = SheetDrag()
 
     var body: some View {
-        let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - dragY))
         VStack(spacing: 0) {
             handle
                 .contentShape(Rectangle())
@@ -336,14 +352,14 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
             }
         }
         .frame(height: m.hFull)
-        .offset(y: m.hFull - shown)
+        .modifier(SheetOffset(drag: model, m: m, detent: detent))
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 1)
             .onChanged { v in
                 onDragStart()
-                dragY = v.translation.height
+                model.dy = v.translation.height
             }
             .onEnded { v in
                 let current = m.visible(detent) - v.predictedEndTranslation.height * 1.2
@@ -351,7 +367,7 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
                 let target = options.min(by: { abs(m.visible($0) - current) < abs(m.visible($1) - current) }) ?? detent
                 withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) {
                     detent = target
-                    dragY = 0
+                    model.dy = 0
                 }
             }
     }
