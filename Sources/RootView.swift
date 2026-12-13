@@ -205,8 +205,10 @@ struct RootView: View {
             grabber
             header
         }
-        let scroll = ScrollView {
+        let scroll = ScrollViewReader { proxy in
+          ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(height: 0).id("sheetTop")
                 statusCard
                 tabs
                 if tab == .teleport { teleportSection } else { driveSection }
@@ -215,9 +217,14 @@ struct RootView: View {
                 toolsRow
             }
             .padding(.horizontal, 16)
+          }
+          .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
+          .scrollDismissesKeyboard(.interactively)
+          .scrollDisabled(detent != .full)
+          .onChange(of: detent) { _, _ in
+              proxy.scrollTo("sheetTop", anchor: .top)
+          }
         }
-        .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
-        .scrollDismissesKeyboard(.interactively)
         return DraggableSheet(
             detent: $detent,
             m: m,
