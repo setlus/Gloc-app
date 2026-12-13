@@ -85,6 +85,12 @@ final class LocationEngine: ObservableObject {
         phase = .connecting
         status = "Connecting…"
         let ip = tunnelIP
+        if let why = await LocalNetwork.probe(host: ip) {
+            errorText = "Vanta cannot reach the phone's tunnel (\(why)). Allow Local Network for Vanta in Settings > Privacy & Security > Local Network, make sure LocalDevVPN is connected, then try again."
+            phase = .stopped
+            status = "Location stopped"
+            return false
+        }
         let rc: Int32 = await Task.detached {
             data.withUnsafeBytes { raw -> Int32 in
                 let p = raw.bindMemory(to: UInt8.self).baseAddress
