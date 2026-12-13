@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use idevice::{
     dvt::{location_simulation::LocationSimulationClient, remote_server::RemoteServerClient},
-    remote_pairing::{connect_tls_psk_tunnel_native, RemotePairingClient, RpPairingFile},
+    remote_pairing::{connect_tls_psk_tunnel_native, RemotePairingClient, RpPairingFile, RpPairingSocket},
     rsd::RsdHandshake,
     tcp::adapter::Adapter,
-    ReadWrite, RemoteXpcClient,
+    ReadWrite,
 };
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -62,17 +62,7 @@ async fn connect_and_serve(
 
         // Port 49152 on the loopback address IS the remote-pairing (tunnel) service.
         let ts_stream = tcp_connect(addr, "step 1 (pairing service)").await?;
-        let mut conn = RemoteXpcClient::new(ts_stream)
-            .await
-            .map_err(|e| format!("step 2 (XPC): {e:?}"))?;
-        conn.do_handshake()
-            .await
-            .map_err(|e| format!("step 2 (XPC handshake): {e:?}"))?;
-        let _ = conn
-            .recv_root()
-            .await
-            .map_err(|e| format!("step 2 (XPC root): {e:?}"))?;
-
+        let conn = RpPairingSocket::new(ts_stream);
         let mut rpc = RemotePairingClient::new(conn, "Vanta");
         rpc.connect(&mut pairing, || async { "000000".to_string() })
             .await
