@@ -1,24 +1,24 @@
 //! gloc_core: tiny C API around idevice for on-device location simulation.
 //!
-//! Flow: pairing file + loopback tunnel (LocalDevVPN, 10.7.0.1) -> lockdown ->
-//! CoreDeviceProxy -> software tunnel -> RSD -> DVT remote server -> LocationSimulation.
+//! Flow: RPPairing file + loopback tunnel (LocalDevVPN, 10.7.0.1) -> RSD -> remote pairing ->
+//! TLS-PSK tunnel -> RSD -> DVT remote server -> LocationSimulation.
 //! One worker thread owns the connection, because the simulation only lasts while the
 //! connection is kept open.
 
 use std::ffi::{c_char, CStr, CString};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::mpsc as std_mpsc;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use idevice::{
-    core_device_proxy::CoreDeviceProxy,
     dvt::{location_simulation::LocationSimulationClient, remote_server::RemoteServerClient},
-    heartbeat::HeartbeatClient,
-    pairing_file::PairingFile,
-    provider::TcpProvider,
+    remote_pairing::{connect_tls_psk_tunnel_native, RemotePairingClient, RpPairingFile},
     rsd::RsdHandshake,
-    IdeviceService, ReadWrite,
+    tcp::adapter::Adapter,
+    ReadWrite, RemoteXpcClient,
 };
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
 enum Cmd {
@@ -40,59 +40,91 @@ fn set_error(msg: impl Into<String>) {
     *LAST_ERROR.lock().unwrap() = CString::new(s).ok();
 }
 
+async fn tcp_connect(addr: SocketAddr, what: &str) -> Result<TcpStream, String> {
+    match tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr)).await {
+        Err(_) => Err(format!("{what}: timed out connecting to {addr}")),
+        Ok(Err(e)) => Err(format!("{what}: cannot connect to {addr}: {e}")),
+        Ok(Ok(s)) => Ok(s),
+    }
+}
+
+/// iOS 26.4+ no longer lets apps use lockdown over the loopback VPN, so this uses the newer
+/// remote-pairing (RPPairing) route, the same one StikDebug uses:
+/// RSD on the phone -> tunnel service -> RPPairing verify -> TLS-PSK tunnel -> RSD inside the tunnel.
 async fn connect_and_serve(
-    pairing: PairingFile,
-    ip: IpAddr,
+    pairing: RpPairingFile,
+    addr: SocketAddr,
     mut rx: mpsc::UnboundedReceiver<Cmd>,
     ready: std_mpsc::Sender<Result<(), String>>,
 ) {
-    let provider = TcpProvider {
-        addr: ip,
-        scope_id: None,
-        pairing_file: pairing,
-        label: "gloc".to_string(),
-    };
-
-    // The phone drops network connections unless a heartbeat is kept alive (StikDebug does the same).
-    let mut hb_note = String::new();
-    match HeartbeatClient::connect(&provider).await {
-        Ok(mut hb) => {
-            tokio::spawn(async move {
-                let mut interval: u64 = 15;
-                loop {
-                    match hb.get_marco(interval).await {
-                        Ok(i) => interval = i + 5,
-                        Err(_) => break,
-                    }
-                    if hb.send_polo().await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        Err(e) => hb_note = format!(" (heartbeat step also failed: {e:?})"),
-    }
-
     let setup = async {
-        let proxy = CoreDeviceProxy::connect(&provider)
+        let mut pairing = pairing;
+
+        let rsd_stream = tcp_connect(addr, "step 1 (RSD)").await?;
+        let rsd = RsdHandshake::new(rsd_stream)
             .await
-            .map_err(|e| format!("CoreDeviceProxy: {e:?}{hb_note}"))?;
-        let rsd_port = proxy.tunnel_info().server_rsd_port;
-        let adapter = proxy
-            .create_software_tunnel()
-            .map_err(|e| format!("tunnel: {e:?}"))?;
+            .map_err(|e| format!("step 1 (RSD handshake): {e:?}"))?;
+        let ts_port = rsd
+            .services
+            .get("com.apple.internal.dt.coredevice.untrusted.tunnelservice")
+            .ok_or_else(|| "step 2: the phone did not offer its tunnel service".to_string())?
+            .port;
+
+        let ts_stream = tcp_connect(SocketAddr::new(addr.ip(), ts_port), "step 2 (tunnel service)").await?;
+        let mut conn = RemoteXpcClient::new(ts_stream)
+            .await
+            .map_err(|e| format!("step 2 (XPC): {e:?}"))?;
+        conn.do_handshake()
+            .await
+            .map_err(|e| format!("step 2 (XPC handshake): {e:?}"))?;
+        let _ = conn
+            .recv_root()
+            .await
+            .map_err(|e| format!("step 2 (XPC root): {e:?}"))?;
+
+        let mut rpc = RemotePairingClient::new(conn, "Vanta");
+        rpc.connect(&mut pairing, || async { "000000".to_string() })
+            .await
+            .map_err(|e| format!("step 3 (pairing check, is the RPPairing file current?): {e:?}"))?;
+
+        let tunnel_port = rpc
+            .create_tcp_listener()
+            .await
+            .map_err(|e| format!("step 4 (tunnel port): {e:?}"))?;
+        let tunnel_stream = tcp_connect(SocketAddr::new(addr.ip(), tunnel_port), "step 4 (tunnel)").await?;
+        let tunnel = connect_tls_psk_tunnel_native(tunnel_stream, rpc.encryption_key())
+            .await
+            .map_err(|e| format!("step 4 (secure tunnel): {e:?}"))?;
+
+        let client_ip: IpAddr = tunnel
+            .info
+            .client_address
+            .parse()
+            .map_err(|e| format!("step 4 (client address): {e}"))?;
+        let server_ip: IpAddr = tunnel
+            .info
+            .server_address
+            .parse()
+            .map_err(|e| format!("step 4 (server address): {e}"))?;
+        let mtu = tunnel.info.mtu as usize;
+        let rsd_port = tunnel.info.server_rsd_port;
+
+        let raw = tunnel.into_inner();
+        let mut adapter = Adapter::new(Box::new(raw), client_ip, server_ip);
+        adapter.set_mss(mtu.min(8192) - 60);
         let mut handle = adapter.to_async_handle();
+
         let rsd_stream = handle
             .connect(rsd_port)
             .await
-            .map_err(|e| format!("RSD connect: {e:?}"))?;
+            .map_err(|e| format!("step 5 (RSD connect): {e:?}"))?;
         let mut hs = RsdHandshake::new(rsd_stream)
             .await
-            .map_err(|e| format!("RSD handshake: {e:?}"))?;
+            .map_err(|e| format!("step 5 (RSD handshake): {e:?}"))?;
         let rs: RemoteServerClient<Box<dyn ReadWrite>> = hs
             .connect(&mut handle)
             .await
-            .map_err(|e| format!("DVT service: {e:?}"))?;
+            .map_err(|e| format!("step 6 (developer service): {e:?}"))?;
         Ok::<_, String>((handle, rs))
     };
 
@@ -173,19 +205,30 @@ pub unsafe extern "C" fn gloc_connect(pairing: *const u8, pairing_len: usize, ip
     gloc_disconnect();
 
     let bytes = std::slice::from_raw_parts(pairing, pairing_len);
-    let pairing = match PairingFile::from_bytes(bytes) {
+    let pairing = match RpPairingFile::from_bytes(bytes) {
         Ok(p) => p,
         Err(e) => {
-            set_error(format!("pairing file: {e:?}"));
+            set_error(format!(
+                "this is not an RPPairing file ({e:?}). iOS 26 needs the RPPairing type, not the old lockdown pairing file"
+            ));
             return -11;
         }
     };
-    let ip: IpAddr = match CStr::from_ptr(ip).to_str().ok().and_then(|s| s.parse().ok()) {
-        Some(ip) => ip,
-        None => {
-            set_error("bad ip address");
+    let text = match CStr::from_ptr(ip).to_str() {
+        Ok(t) => t,
+        Err(_) => {
+            set_error("bad address");
             return -12;
         }
+    };
+    // "10.7.0.1" uses the usual RSD port 49152; "10.7.0.1:1234" picks another one.
+    let addr: SocketAddr = if let Ok(sa) = text.parse::<SocketAddr>() {
+        sa
+    } else if let Ok(ip) = text.parse::<IpAddr>() {
+        SocketAddr::new(ip, 49152)
+    } else {
+        set_error("bad ip address");
+        return -12;
     };
 
     let (tx, rx) = mpsc::unbounded_channel();
@@ -202,7 +245,7 @@ pub unsafe extern "C" fn gloc_connect(pairing: *const u8, pairing_len: usize, ip
                 return;
             }
         };
-        rt.block_on(connect_and_serve(pairing, ip, rx, ready_tx));
+        rt.block_on(connect_and_serve(pairing, addr, rx, ready_tx));
     });
 
     match ready_rx.recv() {
