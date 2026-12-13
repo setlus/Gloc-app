@@ -34,4 +34,32 @@ enum LocalNetwork {
             browser = nil
         }
     }
+
+    /// Opens a real connection to the phone's own tunnel address. This is what makes iOS show the permission
+    /// prompt when it has not been answered yet, and it tells us whether the connection works at all.
+    /// Returns nil when reachable, otherwise a plain-language reason.
+    static func probe(host: String, port: UInt16 = 62078) async -> String? {
+        await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            let lock = NSLock()
+            var done = false
+            func finish(_ r: String?) {
+                lock.lock(); defer { lock.unlock() }
+                if done { return }
+                done = true
+                conn.cancel()
+                cont.resume(returning: r)
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready: finish(nil)
+                case .failed(let e): finish("\(e)")
+                case .waiting(let e): finish("waiting: \(e)")
+                default: break
+                }
+            }
+            conn.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + 25) { finish("timed out") }
+        }
+    }
 }
