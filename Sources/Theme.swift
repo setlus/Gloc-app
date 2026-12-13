@@ -356,3 +356,26 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
             }
     }
 }
+
+// MARK: - Vanta logo
+
+/// A "V" whose centre holds a location dot. The same shape is the app icon.
+struct VantaMark: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            let h = g.size.height
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.26, y: h * 0.31))
+                    p.addLine(to: CGPoint(x: w * 0.5, y: h * 0.77))
+                    p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.31))
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: w * 0.125, lineCap: .round, lineJoin: .round))
+                Circle().fill(Color.white)
+                    .frame(width: w * 0.12, height: w * 0.12)
+                    .position(x: w * 0.5, y: h * 0.36)
+            }
+        }
+    }
+}
