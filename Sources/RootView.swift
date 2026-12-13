@@ -4,7 +4,6 @@ import CoreLocation
 
 enum RootTab { case teleport, drive }
 enum RootField { case tele, from, to }
-enum Detent { case low, mid, full }
 
 struct RootView: View {
     @EnvironmentObject var engine: LocationEngine
@@ -18,7 +17,6 @@ struct RootView: View {
     @State private var mapCenter = Coord(lat: 37.7749, lon: -122.4194)
     @State private var tab: RootTab = .teleport
     @State private var detent: Detent = .mid
-    @State private var dragY: CGFloat = 0
     @State private var pick: Place?
     @State private var query = ""
     @State private var fromPlace: Place?
@@ -49,18 +47,15 @@ struct RootView: View {
     // MARK: Body
     var body: some View {
         GeometryReader { geo in
-            let m = Metrics(height: geo.size.height, bottom: geo.safeAreaInsets.bottom)
-            let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - dragY))
+            let m = SheetMetrics(height: geo.size.height, bottom: geo.safeAreaInsets.bottom)
             ZStack(alignment: .bottom) {
                 mapView.ignoresSafeArea()
                 if joystickOn && engine.phase == .live {
                     JoystickPanel().environmentObject(engine)
                         .padding(.horizontal, 12)
-                        .padding(.bottom, shown + 10)
+                        .padding(.bottom, m.visible(detent) + 10)
                 }
                 panel(m: m)
-                    .frame(height: m.hFull)
-                    .offset(y: m.hFull - shown)
                 footerBar(bottom: m.bottom)
             }
             .overlay(alignment: .top) { toast }
@@ -86,7 +81,7 @@ struct RootView: View {
         }
         .onChange(of: focus) { _, new in
             if new != nil {
-                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) { detent = .full }
+                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) { detent = .full }
             }
         }
         .onChange(of: fromPlace) { _, _ in replan() }
@@ -205,69 +200,31 @@ struct RootView: View {
     }
 
     // MARK: Panel
-    private struct Metrics {
-        let height: CGFloat
-        let bottom: CGFloat
-        var headerH: CGFloat { 66 }
-        var footerH: CGFloat { 76 + bottom }
-        var hFull: CGFloat { height - 8 }
-        func visible(_ d: Detent) -> CGFloat {
-            switch d {
-            case .low: return headerH + footerH
-            case .mid: return min(hFull, max(headerH + footerH + 190, height * 0.5))
-            case .full: return hFull
-            }
+    private func panel(m: SheetMetrics) -> some View {
+        let handle = VStack(spacing: 0) {
+            grabber
+            header
         }
-    }
-
-    private func panel(m: Metrics) -> some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                grabber
-                header
+        let scroll = ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                statusCard
+                tabs
+                if tab == .teleport { teleportSection } else { driveSection }
+                SectionLabel("Auto-restore real location")
+                restoreMenu
+                toolsRow
             }
-            .contentShape(Rectangle())
-            .gesture(sheetDrag(m))
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    statusCard
-                    tabs
-                    if tab == .teleport { teleportSection } else { driveSection }
-                    SectionLabel("Auto-restore real location")
-                    restoreMenu
-                    toolsRow
-                }
-                .padding(.horizontal, 16)
-            }
-            .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
-            .scrollDismissesKeyboard(.interactively)
+            .padding(.horizontal, 16)
         }
-        .background {
-            ZStack {
-                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(.ultraThinMaterial)
-                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(Theme.glass.opacity(0.86))
-                UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).stroke(Theme.stroke, lineWidth: 1)
-            }
-        }
-    }
-
-    /// Drag the top bar: the sheet follows your finger and snaps to the nearest height, flicks included.
-    private func sheetDrag(_ m: Metrics) -> some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { v in
-                dragY = v.translation.height
-                if focus != nil { focus = nil }
-            }
-            .onEnded { v in
-                let current = m.visible(detent) - v.predictedEndTranslation.height
-                let options: [Detent] = [.low, .mid, .full]
-                let target = options.min(by: { abs(m.visible($0) - current) < abs(m.visible($1) - current) }) ?? detent
-                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
-                    detent = target
-                    dragY = 0
-                }
-            }
+        .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
+        .scrollDismissesKeyboard(.interactively)
+        return DraggableSheet(
+            detent: $detent,
+            m: m,
+            onDragStart: { if focus != nil { focus = nil } },
+            handle: handle,
+            content: scroll
+        )
     }
 
     private var grabber: some View {
@@ -277,7 +234,7 @@ struct RootView: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
+                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) {
                     detent = (detent == .low) ? .mid : .low
                 }
             }
