@@ -4,6 +4,7 @@ import CoreLocation
 
 enum RootTab { case teleport, drive }
 enum RootField { case tele, from, to }
+enum Detent { case low, mid, full }
 
 struct RootView: View {
     @EnvironmentObject var engine: LocationEngine
@@ -16,7 +17,8 @@ struct RootView: View {
     @State private var camera: MapCameraPosition = .automatic
     @State private var mapCenter = Coord(lat: 37.7749, lon: -122.4194)
     @State private var tab: RootTab = .teleport
-    @State private var expanded = true
+    @State private var detent: Detent = .mid
+    @State private var dragY: CGFloat = 0
     @State private var pick: Place?
     @State private var query = ""
     @State private var fromPlace: Place?
@@ -47,19 +49,24 @@ struct RootView: View {
     // MARK: Body
     var body: some View {
         GeometryReader { geo in
-            let panelH: CGFloat = expanded ? max(380, geo.size.height * 0.62) : 250
+            let m = Metrics(height: geo.size.height, bottom: geo.safeAreaInsets.bottom)
+            let shown = min(m.hFull, max(m.visible(.low) - 14, m.visible(detent) - dragY))
             ZStack(alignment: .bottom) {
                 mapView.ignoresSafeArea()
-                VStack(spacing: 10) {
-                    Spacer(minLength: 0)
-                    if joystickOn && engine.phase == .live {
-                        JoystickPanel().environmentObject(engine).padding(.horizontal, 12)
-                    }
-                    panel(height: panelH)
+                if joystickOn && engine.phase == .live {
+                    JoystickPanel().environmentObject(engine)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, shown + 10)
                 }
+                panel(m: m)
+                    .frame(height: m.hFull)
+                    .offset(y: m.hFull - shown)
+                footerBar(bottom: m.bottom)
             }
             .overlay(alignment: .top) { toast }
+            .overlay(alignment: .topLeading) { livePill }
         }
+        .ignoresSafeArea(.container, edges: .bottom)
         .background(Theme.bg)
         .sheet(isPresented: $showSetup) { SetupSheet().environmentObject(engine) }
         .sheet(isPresented: $showSchedule) {
@@ -78,7 +85,9 @@ struct RootView: View {
             searchTo.search(new, near: searchCenter)
         }
         .onChange(of: focus) { _, new in
-            if new != nil { expanded = true }
+            if new != nil {
+                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) { detent = .full }
+            }
         }
         .onChange(of: fromPlace) { _, _ in replan() }
         .onChange(of: toPlace) { _, _ in replan() }
@@ -196,10 +205,30 @@ struct RootView: View {
     }
 
     // MARK: Panel
-    private func panel(height: CGFloat) -> some View {
+    private struct Metrics {
+        let height: CGFloat
+        let bottom: CGFloat
+        var headerH: CGFloat { 66 }
+        var footerH: CGFloat { 76 + bottom }
+        var hFull: CGFloat { height - 8 }
+        func visible(_ d: Detent) -> CGFloat {
+            switch d {
+            case .low: return headerH + footerH
+            case .mid: return min(hFull, max(headerH + footerH + 190, height * 0.5))
+            case .full: return hFull
+            }
+        }
+    }
+
+    private func panel(m: Metrics) -> some View {
         VStack(spacing: 0) {
-            grabber
-            header
+            VStack(spacing: 0) {
+                grabber
+                header
+            }
+            .contentShape(Rectangle())
+            .gesture(sheetDrag(m))
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     statusCard
@@ -210,21 +239,35 @@ struct RootView: View {
                     toolsRow
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 16)
             }
+            .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
-            footer
         }
-        .frame(height: height)
         .background {
             ZStack {
                 UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(.ultraThinMaterial)
                 UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(Theme.glass.opacity(0.86))
                 UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).stroke(Theme.stroke, lineWidth: 1)
             }
-            .ignoresSafeArea(edges: .bottom)
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.88), value: expanded)
+    }
+
+    /// Drag the top bar: the sheet follows your finger and snaps to the nearest height, flicks included.
+    private func sheetDrag(_ m: Metrics) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { v in
+                dragY = v.translation.height
+                if focus != nil { focus = nil }
+            }
+            .onEnded { v in
+                let current = m.visible(detent) - v.predictedEndTranslation.height
+                let options: [Detent] = [.low, .mid, .full]
+                let target = options.min(by: { abs(m.visible($0) - current) < abs(m.visible($1) - current) }) ?? detent
+                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
+                    detent = target
+                    dragY = 0
+                }
+            }
     }
 
     private var grabber: some View {
@@ -233,13 +276,27 @@ struct RootView: View {
             .padding(.top, 8).padding(.bottom, 4)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
-            .onTapGesture { expanded.toggle() }
-            .gesture(
-                DragGesture(minimumDistance: 8).onEnded { g in
-                    if g.translation.height < -24 { expanded = true }
-                    if g.translation.height > 24 { expanded = false; focus = nil }
+            .onTapGesture {
+                withAnimation(.interpolatingSpring(stiffness: 260, damping: 28)) {
+                    detent = (detent == .low) ? .mid : .low
                 }
-            )
+            }
+    }
+
+    @ViewBuilder private var livePill: some View {
+        if engine.phase == .live && engine.errorText == nil {
+            HStack(spacing: 8) {
+                PulseDot(color: Theme.live, ring: true)
+                Text(engine.liveName ?? "Simulating")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(Geo.format(engine.elapsed))
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Theme.stroke2, lineWidth: 1))
+            .padding(.leading, 12).padding(.top, 8)
+        }
     }
 
     private var header: some View {
@@ -714,7 +771,7 @@ struct RootView: View {
         }
     }
 
-    private var footer: some View {
+    private func footerBar(bottom: CGFloat) -> some View {
         HStack(spacing: 8) {
             Button(action: go) {
                 HStack(spacing: 9) {
@@ -745,8 +802,13 @@ struct RootView: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
-        .padding(.bottom, 12)
-        .background(Color.black.opacity(0.15))
+        .padding(.bottom, 12 + bottom)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Theme.glass.opacity(0.97))
+            }
+        }
         .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
 
