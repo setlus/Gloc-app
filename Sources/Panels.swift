@@ -85,7 +85,7 @@ struct SetupSheet: View {
                                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
                             }
                         }
-                        Text("Use the pairing file your sideloading tool made (a .plist or .mobiledevicepairing file).")
+                        Text("iOS 26 needs an RPPairing file (not the old lockdown .plist). Make one with iloader or idevice_pair on a computer (choose RPPairing), then import it here.")
                             .font(.system(size: 13)).foregroundStyle(Theme.muted)
                         Button { picking = true } label: {
                             Text(engine.hasPairingFile ? "Replace pairing file…" : "Import pairing file…")
