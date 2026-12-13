@@ -1,5 +1,6 @@
 import SwiftUI
 import Network
+import CFNetwork
 
 @main
 struct GlocApp: App {
@@ -32,6 +33,15 @@ enum LocalNetwork {
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
             b.cancel()
             browser = nil
+        }
+    }
+
+    /// True when the phone currently has a VPN-style network interface up (LocalDevVPN creates one).
+    static func vpnLooksActive() -> Bool {
+        guard let raw = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any],
+              let scoped = raw["__SCOPED__"] as? [String: Any] else { return false }
+        return scoped.keys.contains { k in
+            ["tap", "tun", "ppp", "ipsec"].contains { k.lowercased().contains($0) }
         }
     }
 
