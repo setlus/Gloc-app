@@ -81,7 +81,7 @@ struct RootView: View {
         }
         .onChange(of: focus) { _, new in
             if new != nil {
-                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) { detent = .full }
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { detent = .full }
             }
         }
         .onChange(of: fromPlace) { _, _ in replan() }
@@ -218,7 +218,7 @@ struct RootView: View {
             }
             .padding(.horizontal, 16)
           }
-          .contentMargins(.bottom, (m.hFull - m.visible(detent)) + m.footerH + 16, for: .scrollContent)
+          .contentMargins(.bottom, m.footerH + 16, for: .scrollContent)
           .scrollDismissesKeyboard(.interactively)
           .scrollDisabled(detent != .full)
           .onChange(of: detent) { _, _ in
@@ -241,7 +241,7 @@ struct RootView: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.interpolatingSpring(stiffness: 420, damping: 36)) {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                     detent = (detent == .low) ? .mid : .low
                 }
             }
