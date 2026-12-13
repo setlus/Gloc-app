@@ -259,13 +259,12 @@ struct RootView: View {
     private var header: some View {
         HStack {
             HStack(spacing: 10) {
-                Image(systemName: "mappin.and.ellipse")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Color.white)
+                VantaMark()
+                    .frame(width: 20, height: 20)
                     .frame(width: 30, height: 30)
                     .background(Theme.grad, in: RoundedRectangle(cornerRadius: 10))
                     .shadow(color: Theme.accent.opacity(0.45), radius: 8, y: 4)
-                Text("LocationSim").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.text)
+                Text("Vanta").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.text)
             }
             Spacer()
             Button { showSetup = true } label: {
