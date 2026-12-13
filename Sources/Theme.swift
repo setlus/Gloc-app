@@ -345,7 +345,6 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
         VStack(spacing: 0) {
             handle
                 .contentShape(Rectangle())
-                .gesture(drag(1))
             content
         }
         .gesture(drag(6), including: detent == .full ? .subviews : .all)
@@ -360,7 +359,7 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
     }
 
     private func drag(_ minimum: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: minimum)
+        DragGesture(minimumDistance: minimum, coordinateSpace: .global)
             .onChanged { v in
                 onDragStart()
                 model.dy = v.translation.height
