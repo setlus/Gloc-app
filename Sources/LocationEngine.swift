@@ -87,7 +87,7 @@ final class LocationEngine: ObservableObject {
         let ip = tunnelIP
         if let why = await LocalNetwork.probe(host: ip) {
             if !LocalNetwork.vpnLooksActive() {
-                errorText = "LocalDevVPN looks disconnected. Open LocalDevVPN, tap Connect (it must say Connected), then come back to Vanta and try again."
+                errorText = "The phone reset the connection to the tunnel (\(why)). Vanta also cannot see a VPN network interface; if LocalDevVPN says Connected, ignore that part."
                 phase = .stopped
                 status = "Location stopped"
                 return false
