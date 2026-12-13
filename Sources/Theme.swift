@@ -342,9 +342,10 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
         VStack(spacing: 0) {
             handle
                 .contentShape(Rectangle())
-                .gesture(drag)
+                .gesture(drag(1))
             content
         }
+        .gesture(drag(6), including: detent == .full ? .subviews : .all)
         .background {
             ZStack {
                 UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24).fill(Theme.glass.opacity(0.96))
@@ -355,8 +356,8 @@ struct DraggableSheet<Handle: View, Inner: View>: View {
         .modifier(SheetOffset(drag: model, m: m, detent: detent))
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 1)
+    private func drag(_ minimum: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: minimum)
             .onChanged { v in
                 onDragStart()
                 model.dy = v.translation.height
