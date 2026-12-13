@@ -84,8 +84,19 @@ final class LocationEngine: ObservableObject {
         }
         phase = .connecting
         status = "Connecting…"
-        let ip = tunnelIP
-        if let why = await LocalNetwork.probe(host: ip) {
+        // Try the usual tunnel addresses and use whichever one the phone actually answers on.
+        var chosen = tunnelIP
+        var tried: [String] = []
+        var found = false
+        for cand in [tunnelIP, "10.7.1.1", "10.7.0.0", "127.0.0.1"] {
+            if tried.contains(where: { $0.hasPrefix(cand + " ") }) { continue }
+            let r = await LocalNetwork.probe(host: cand, timeout: cand == tunnelIP ? 12 : 5)
+            if r == nil { chosen = cand; found = true; break }
+            tried.append("\(cand) \(r ?? "")")
+        }
+        let ip = chosen
+        if !found {
+            let why = tried.joined(separator: " | ")
             if !LocalNetwork.vpnLooksActive() {
                 errorText = "The phone reset the connection to the tunnel (\(why)). Vanta also cannot see a VPN network interface; if LocalDevVPN says Connected, ignore that part."
                 phase = .stopped
